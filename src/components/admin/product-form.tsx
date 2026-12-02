@@ -250,7 +250,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
       current.filter((_, i) => i !== index)
     );
   }
-  
+
 function addImage() {
   setImages((current) => [
     ...current,
@@ -261,7 +261,6 @@ function addImage() {
     },
   ]);
 }
-
 
 function removeImage(index: number) {
   const removedImage = images[index];

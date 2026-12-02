@@ -436,7 +436,12 @@ export async function PATCH(
           },
         },
       });
-    });
+    },
+  {
+    maxWait: 10000,
+    timeout: 15000,
+  }
+  );
 
     return NextResponse.json({
       message: "Product updated successfully.",
