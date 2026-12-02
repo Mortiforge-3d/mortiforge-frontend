@@ -25,6 +25,7 @@ const imageUrlSchema = z
     }
   }, "Image must be a valid HTTP(S) URL or a local absolute path.");
 
+
 const variantSchema = z.object({
   id: z.string().optional(),
   color: z.string().trim().min(1).max(60),
@@ -37,13 +38,19 @@ const variantSchema = z.object({
     }),
   stock: z.number().int().min(0),
   status: z.enum(["ACTIVE", "INACTIVE"]).default("ACTIVE"),
+  imageId: z.string().nullable().optional(),
+  imageKey: z.string().nullable().optional(),
 });
 
 const imageSchema = z.object({
+  id: z.string().optional(),
+  clientKey: z.string().optional(),
   imageUrl: imageUrlSchema,
+  cloudinaryPublicId: z.string().nullable().optional(),
   altText: z.string().trim().max(250).optional(),
   displayOrder: z.number().int().min(0),
 });
+
 
 const updateProductSchema = z
   .object({
@@ -219,6 +226,9 @@ export async function PATCH(
           variants: {
             select: { id: true },
           },
+          images: {
+            select: { id: true },
+          },
         },
       });
 
@@ -226,11 +236,15 @@ export async function PATCH(
         throw new Error("PRODUCT_NOT_FOUND");
       }
 
-      if (variants) {
-        const existingVariantIds = new Set(
-          existingProduct.variants.map((variant) => variant.id)
-        );
+      const existingVariantIds = new Set(
+        existingProduct.variants.map((variant) => variant.id)
+      );
 
+      const existingImageIds = new Set(
+        existingProduct.images.map((image) => image.id)
+      );
+
+      if (variants) {
         for (const variant of variants) {
           if (variant.id && !existingVariantIds.has(variant.id)) {
             throw new Error("INVALID_VARIANT_ID");
@@ -238,39 +252,140 @@ export async function PATCH(
         }
       }
 
-      await tx.product.update({
-        where: { id },
-        data: productFields as Prisma.ProductUncheckedUpdateInput,
-      });
+      const imageIdByKey = new Map<string, string>();
+      const retainedImageIds = new Set<string>();
+
+      if (images) {
+        const submittedImageIds = images
+          .map((image) => image.id)
+          .filter((imageId): imageId is string => Boolean(imageId));
+
+        const clientKeys = images
+          .map((image) => image.clientKey)
+          .filter((key): key is string => Boolean(key));
+
+        if (
+          new Set(submittedImageIds).size !== submittedImageIds.length ||
+          new Set(clientKeys).size !== clientKeys.length
+        ) {
+          throw new Error("DUPLICATE_IMAGE_REFERENCE");
+        }
+
+        for (const image of images) {
+          if (image.id && !existingImageIds.has(image.id)) {
+            throw new Error("INVALID_IMAGE_ID");
+          }
+        }
+
+        for (const image of images) {
+          const imageData = {
+            imageUrl: image.imageUrl,
+            ...(image.altText !== undefined
+              ? { altText: image.altText }
+              : {}),
+            displayOrder: image.displayOrder,
+            ...(image.cloudinaryPublicId !== undefined
+              ? { cloudinaryPublicId: image.cloudinaryPublicId }
+              : {}),
+          };
+
+          let savedImageId: string;
+
+          if (image.id) {
+            const savedImage = await tx.productImage.update({
+              where: { id: image.id },
+              data: imageData,
+              select: { id: true },
+            });
+
+            savedImageId = savedImage.id;
+          } else {
+            const savedImage = await tx.productImage.create({
+              data: {
+                ...imageData,
+                productId: id,
+              },
+              select: { id: true },
+            });
+
+            savedImageId = savedImage.id;
+          }
+
+          retainedImageIds.add(savedImageId);
+
+          if (image.clientKey) {
+            imageIdByKey.set(image.clientKey, savedImageId);
+          }
+        }
+      }
 
       if (variants) {
-        const submittedIds = variants
+        const submittedVariantIds = variants
           .map((variant) => variant.id)
-          .filter((variantId): variantId is string => Boolean(variantId));
+          .filter((variantId): variantId is string =>
+            Boolean(variantId)
+          );
 
-        // Keep removed variants and their historical references.
         await tx.productVariant.updateMany({
           where: {
             productId: id,
-            ...(submittedIds.length
-              ? { id: { notIn: submittedIds } }
+            ...(submittedVariantIds.length
+              ? { id: { notIn: submittedVariantIds } }
               : {}),
           },
           data: { status: "INACTIVE" },
         });
 
         for (const variant of variants) {
-          const { id: variantId, ...variantData } = variant;
+          const {
+            id: variantId,
+            imageId,
+            imageKey,
+            ...variantData
+          } = variant;
+
+          let resolvedImageId: string | null | undefined;
+
+          if (imageKey !== undefined && imageKey !== null) {
+            const mappedImageId = imageIdByKey.get(imageKey);
+
+            if (!mappedImageId) {
+              throw new Error("INVALID_IMAGE_KEY");
+            }
+
+            resolvedImageId = mappedImageId;
+          } else if (imageId !== undefined) {
+            resolvedImageId = imageId;
+          }
+
+          if (resolvedImageId) {
+            const validImage =
+              images !== undefined
+                ? retainedImageIds.has(resolvedImageId)
+                : existingImageIds.has(resolvedImageId);
+
+            if (!validImage) {
+              throw new Error("INVALID_IMAGE_ID");
+            }
+          }
+
+          const variantUpdateData = {
+            ...variantData,
+            ...(resolvedImageId !== undefined
+              ? { imageId: resolvedImageId }
+              : {}),
+          };
 
           if (variantId) {
             await tx.productVariant.update({
               where: { id: variantId },
-              data: variantData,
+              data: variantUpdateData,
             });
           } else {
             await tx.productVariant.create({
               data: {
-                ...variantData,
+                ...variantUpdateData,
+                imageId: resolvedImageId ?? null,
                 productId: id,
               },
             });
@@ -279,19 +394,33 @@ export async function PATCH(
       }
 
       if (images) {
-        await tx.productImage.deleteMany({
-          where: { productId: id },
-        });
+        const removedImageIds = [...existingImageIds].filter(
+          (imageId) => !retainedImageIds.has(imageId)
+        );
 
-        if (images.length > 0) {
-          await tx.productImage.createMany({
-            data: images.map((image) => ({
-              ...image,
+        if (removedImageIds.length > 0) {
+          // Detach any remaining variants before deleting removed images.
+          await tx.productVariant.updateMany({
+            where: {
               productId: id,
-            })),
+              imageId: { in: removedImageIds },
+            },
+            data: { imageId: null },
+          });
+
+          await tx.productImage.deleteMany({
+            where: {
+              productId: id,
+              id: { in: removedImageIds },
+            },
           });
         }
       }
+
+      await tx.product.update({
+        where: { id },
+        data: productFields as Prisma.ProductUncheckedUpdateInput,
+      });
 
       return tx.product.findUniqueOrThrow({
         where: { id },
@@ -314,18 +443,38 @@ export async function PATCH(
       product,
     });
   } catch (error) {
-    if (error instanceof Error && error.message === "PRODUCT_NOT_FOUND") {
-      return NextResponse.json(
-        { error: "Product not found." },
-        { status: 404 }
-      );
-    }
+    if (error instanceof Error) {
+      const messages: Record<string, { message: string; status: number }> = {
+        PRODUCT_NOT_FOUND: {
+          message: "Product not found.",
+          status: 404,
+        },
+        INVALID_VARIANT_ID: {
+          message: "One or more variants do not belong to this product.",
+          status: 400,
+        },
+        INVALID_IMAGE_ID: {
+          message: "An image does not belong to this product or is not retained.",
+          status: 400,
+        },
+        INVALID_IMAGE_KEY: {
+          message: "A variant references an image that was not submitted.",
+          status: 400,
+        },
+        DUPLICATE_IMAGE_REFERENCE: {
+          message: "Duplicate image IDs or image keys are not allowed.",
+          status: 400,
+        },
+      };
 
-    if (error instanceof Error && error.message === "INVALID_VARIANT_ID") {
-      return NextResponse.json(
-        { error: "One or more variants do not belong to this product." },
-        { status: 400 }
-      );
+      const knownError = messages[error.message];
+
+      if (knownError) {
+        return NextResponse.json(
+          { error: knownError.message },
+          { status: knownError.status }
+        );
+      }
     }
 
     if (
@@ -333,7 +482,7 @@ export async function PATCH(
       error.code === "P2002"
     ) {
       return NextResponse.json(
-        { error: "The product slug or a variant SKU already exists." },
+        { error: "The product slug, variant SKU, or image reference already exists." },
         { status: 409 }
       );
     }
@@ -346,6 +495,7 @@ export async function PATCH(
     );
   }
 }
+
 
 // DELETE: Archive a product instead of physically deleting it.
 export async function DELETE(

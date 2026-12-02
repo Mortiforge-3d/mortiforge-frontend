@@ -131,23 +131,29 @@ model ProductVariant {
   status       VariantStatus          @default(ACTIVE)
   createdAt    DateTime               @default(now())
   updatedAt    DateTime               @updatedAt
+  imageId      String?
   cartItems    CartItem[]
   reservations InventoryReservation[]
   orderItems   OrderItem[]
   product      Product                @relation(fields: [productId], references: [id], onDelete: Cascade)
+  image        ProductImage?          @relation("VariantImage", fields: [imageId, productId], references: [id, productId], onDelete: Restrict, onUpdate: Cascade)
 
   @@index([productId, status])
+  @@index([imageId])
 }
 
 model ProductImage {
-  id           String   @id @default(cuid())
-  productId    String
-  imageUrl     String
-  altText      String?
-  displayOrder Int      @default(0)
-  createdAt    DateTime @default(now())
-  product      Product  @relation(fields: [productId], references: [id], onDelete: Cascade)
+  id                  String           @id @default(cuid())
+  productId           String
+  imageUrl            String
+  altText             String?
+  displayOrder        Int              @default(0)
+  createdAt           DateTime         @default(now())
+  cloudinaryPublicId  String?          @unique
+  product             Product          @relation(fields: [productId], references: [id], onDelete: Cascade)
+  variantAssignments  ProductVariant[] @relation("VariantImage")
 
+  @@unique([id, productId])
   @@index([productId, displayOrder])
 }
 

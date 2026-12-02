@@ -20,10 +20,15 @@ type ProductVariant = {
   price: string;
   stock: number;
   status: VariantStatus;
+  imageId?: string | null;
+  imageKey?: string | null;
 };
 
 type ProductImage = {
+  id?: string;
+  clientKey?: string;
   imageUrl: string;
+  cloudinaryPublicId?: string | null;
   altText: string;
 };
 
@@ -50,11 +55,15 @@ type ProductResponse = {
     price: string;
     stock: number;
     status: VariantStatus;
+    imageId: string | null;
   }>;
   images: Array<{
+    id: string;
     imageUrl: string;
+    cloudinaryPublicId: string | null;
     altText: string | null;
   }>;
+
 };
 
 const emptyVariant = (): ProductVariant => ({
@@ -93,12 +102,14 @@ export default function ProductForm({ productId }: ProductFormProps) {
   const [seoTitle, setSeoTitle] = useState("");
   const [seoDescription, setSeoDescription] = useState("");
   const [status, setStatus] = useState<ProductStatus>("DRAFT");
+  
 
   const [variants, setVariants] = useState<ProductVariant[]>([
     emptyVariant(),
   ]);
 
   const [images, setImages] = useState<ProductImage[]>([]);
+  const [uploadingImages, setUploadingImages] = useState(false);
 
   useEffect(() => {
     let cancelled = false;
@@ -157,20 +168,24 @@ export default function ProductForm({ productId }: ProductFormProps) {
           setVariants(
             product.variants.length > 0
               ? product.variants.map((variant) => ({
-                  id: variant.id,
-                  color: variant.color,
-                  sku: variant.sku,
-                  price: variant.price.toString(),
-                  stock: variant.stock,
-                  status: variant.status,
+                color: variant.color,
+                id: variant.id,
+                price: variant.price.toString(),
+                stock: variant.stock,
+                status: variant.status,
+                imageId: variant.imageId,
+                imageKey: null,
+                sku: variant.sku,
                 }))
               : [emptyVariant()]
           );
 
           setImages(
             product.images.map((image) => ({
-              imageUrl: image.imageUrl,
-              altText: image.altText ?? "",
+                id: image.id,
+                imageUrl: image.imageUrl,
+                cloudinaryPublicId: image.cloudinaryPublicId,
+                altText: image.altText ?? "",
             }))
           );
         }
@@ -235,19 +250,99 @@ export default function ProductForm({ productId }: ProductFormProps) {
       current.filter((_, i) => i !== index)
     );
   }
+  
+function addImage() {
+  setImages((current) => [
+    ...current,
+    {
+      clientKey: crypto.randomUUID(),
+      imageUrl: "",
+      altText: "",
+    },
+  ]);
+}
 
-  function addImage() {
-    setImages((current) => [
-      ...current,
-      { imageUrl: "", altText: "" },
-    ]);
+
+function removeImage(index: number) {
+  const removedImage = images[index];
+
+  if (!removedImage) return;
+
+  setImages((current) =>
+    current.filter((_, i) => i !== index)
+  );
+
+  setVariants((current) =>
+    current.map((variant) => {
+      const assignedToRemovedImage =
+        (removedImage.id && variant.imageId === removedImage.id) ||
+        (removedImage.clientKey &&
+          variant.imageKey === removedImage.clientKey);
+
+      return assignedToRemovedImage
+        ? {
+            ...variant,
+            imageId: null,
+            imageKey: null,
+          }
+        : variant;
+    })
+  );
+}
+
+async function handleImageUpload(
+  event: React.ChangeEvent<HTMLInputElement>
+) {
+  const files = Array.from(event.target.files ?? []);
+
+  event.target.value = "";
+
+  if (files.length === 0) return;
+
+  if (images.length + files.length > 20) {
+    setError("You can upload a maximum of 20 product images.");
+    return;
   }
 
-  function removeImage(index: number) {
-    setImages((current) =>
-      current.filter((_, i) => i !== index)
+  setError("");
+  setUploadingImages(true);
+
+  try {
+    for (const file of files) {
+      const formData = new FormData();
+      formData.append("file", file);
+
+      const response = await fetch("/api/admin/uploads", {
+        method: "POST",
+        body: formData,
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Image upload failed.");
+      }
+
+      setImages((current) => [
+        ...current,
+        {
+          clientKey: crypto.randomUUID(),
+          imageUrl: result.image.url,
+          cloudinaryPublicId: result.image.publicId,
+          altText: "",
+        },
+      ]);
+    }
+  } catch (err) {
+    setError(
+      err instanceof Error
+        ? err.message
+        : "Unable to upload images."
     );
+  } finally {
+    setUploadingImages(false);
   }
+}
 
   async function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -314,24 +409,37 @@ export default function ProductForm({ productId }: ProductFormProps) {
         seoDescription: cleanText(seoDescription),
         status,
 
-        variants: variants.map((variant) => ({
-          ...(variant.id ? { id: variant.id } : {}),
-          color: variant.color.trim(),
-          sku: variant.sku.trim(),
-          price: variant.price.trim(),
-          stock: variant.stock,
-          status: variant.status,
-        })),
+        
+variants: variants.map((variant) => ({
+  ...(variant.id ? { id: variant.id } : {}),
+  color: variant.color.trim(),
+  sku: variant.sku.trim(),
+  price: variant.price.trim(),
+  stock: variant.stock,
+  status: variant.status,
+  ...(isEditing
+    ? { imageId: variant.imageId ?? null }
+    : {}),
+  imageKey: variant.imageKey ?? null,
+})),
 
-        images: images
-          .filter((image) => image.imageUrl.trim())
-          .map((image, index) => ({
-            imageUrl: image.imageUrl.trim(),
-            ...(image.altText.trim()
-              ? { altText: image.altText.trim() }
-              : {}),
-            displayOrder: index,
-          })),
+
+        
+images: images
+  .filter((image) => image.imageUrl.trim())
+  .map((image, index) => ({
+    ...(isEditing && image.id ? { id: image.id } : {}),
+    ...(image.clientKey ? { clientKey: image.clientKey } : {}),
+    imageUrl: image.imageUrl.trim(),
+    ...(image.cloudinaryPublicId
+      ? { cloudinaryPublicId: image.cloudinaryPublicId }
+      : {}),
+    ...(image.altText.trim()
+      ? { altText: image.altText.trim() }
+      : {}),
+    displayOrder: index,
+  })),
+
       };
 
       const response = await fetch(
@@ -665,6 +773,46 @@ export default function ProductForm({ productId }: ProductFormProps) {
                     <option value="INACTIVE">Inactive</option>
                   </select>
                 </Field>
+
+<Field label="Variant Image">
+  <select
+    value={variant.imageKey ?? variant.imageId ?? ""}
+    onChange={(event) => {
+      const selected = images.find(
+        (image) =>
+          image.id === event.target.value ||
+          image.clientKey === event.target.value
+      );
+
+      setVariants((current) =>
+        current.map((item, i) =>
+          i === index
+            ? {
+                ...item,
+                imageId: selected?.id ?? null,
+                imageKey: selected?.clientKey ?? null,
+              }
+            : item
+        )
+      );
+    }}
+    className="mt-2 w-full rounded-xl border border-border bg-card px-5 py-4 body-font text-sm outline-none focus:border-primary focus:ring-2 focus:ring-primary/20"
+  >
+    <option value="">No variant image</option>
+
+    {images.map((image, imageIndex) => (
+      <option
+        key={image.id ?? image.clientKey ?? imageIndex}
+        value={image.id ?? image.clientKey ?? ""}
+        disabled={!image.id && !image.clientKey}
+      >
+        Image {imageIndex + 1}
+        {image.altText ? ` — ${image.altText}` : ""}
+      </option>
+    ))}
+  </select>
+</Field>
+
               </div>
             </div>
           ))}
@@ -696,9 +844,54 @@ export default function ProductForm({ productId }: ProductFormProps) {
           >
             + Add Image
           </button>
+
+<label
+  className="shrink-0 cursor-pointer rounded-full bg-primary px-5 py-3 body-font text-xs font-medium uppercase tracking-[0.15em] text-primary-foreground transition-opacity hover:opacity-90"
+>
+  {uploadingImages ? "Uploading..." : "Upload Images"}
+
+  <input
+    type="file"
+    accept="image/jpeg,image/png,image/webp,image/avif"
+    multiple
+    disabled={uploadingImages || images.length >= 20}
+    onChange={handleImageUpload}
+    className="hidden"
+  />
+</label>
+
         </div>
 
         <div className="space-y-5">
+
+{images.length > 0 && (
+  <div className="grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-4">
+    {images.map((image, index) => (
+      <div
+        key={image.id ?? image.clientKey ?? `image-${index}`}
+        className="overflow-hidden rounded-xl border border-border bg-card"
+      >
+        <div className="aspect-square bg-muted">
+          <img
+            src={image.imageUrl}
+            alt={image.altText || `Product image ${index + 1}`}
+            className="h-full w-full object-cover"
+          />
+        </div>
+
+        <div className="p-3">
+          <p className="body-font text-xs text-muted-foreground">
+            Image {index + 1}
+          </p>
+          <p className="truncate body-font text-xs">
+            {image.cloudinaryPublicId ? "Cloudinary image" : "Image"}
+          </p>
+        </div>
+      </div>
+    ))}
+  </div>
+)}
+
           {images.length === 0 && (
             <p className="rounded-lg border border-dashed border-border p-8 text-center body-font text-sm text-muted-foreground">
               No product images added yet.

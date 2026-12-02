@@ -7,6 +7,7 @@ import { requireAdmin } from "../../../../lib/auth/require-admin";
 
 export const runtime = "nodejs";
 
+
 const productSchema = z.object({
   categoryId: z.string().min(1),
   name: z.string().trim().min(2).max(160),
@@ -38,6 +39,7 @@ const productSchema = z.object({
           }),
         stock: z.number().int().min(0).default(0),
         status: z.enum(["ACTIVE", "INACTIVE"]).default("ACTIVE"),
+        imageKey: z.string().nullable().optional(),
       })
     )
     .min(1),
@@ -45,6 +47,7 @@ const productSchema = z.object({
   images: z
     .array(
       z.object({
+        clientKey: z.string().min(1).optional(),
         imageUrl: z
           .string()
           .trim()
@@ -62,6 +65,7 @@ const productSchema = z.object({
               return false;
             }
           }, "Image must be a valid HTTP(S) URL or a local absolute path."),
+        cloudinaryPublicId: z.string().nullable().optional(),
         altText: z.string().trim().max(250).optional(),
         displayOrder: z.number().int().min(0).default(0),
       })
@@ -69,6 +73,8 @@ const productSchema = z.object({
     .max(20)
     .default([]),
 });
+
+
 
 export async function POST(request: Request) {
   const admin = await requireAdmin();
@@ -118,8 +124,19 @@ export async function POST(request: Request) {
       );
     }
 
+    const clientKeys = data.images
+      .map((image) => image.clientKey)
+      .filter((key): key is string => Boolean(key));
+
+    if (new Set(clientKeys).size !== clientKeys.length) {
+      return NextResponse.json(
+        { error: "Duplicate image keys are not allowed." },
+        { status: 400 }
+      );
+    }
+
     const product = await prisma.$transaction(async (tx) => {
-      return tx.product.create({
+      const createdProduct = await tx.product.create({
         data: {
           categoryId: data.categoryId,
           name: data.name,
@@ -132,29 +149,62 @@ export async function POST(request: Request) {
           seoTitle: data.seoTitle,
           seoDescription: data.seoDescription,
           status: data.status,
-
-          variants: {
-            create: data.variants.map((variant) => ({
-              color: variant.color,
-              sku: variant.sku,
-              price: variant.price,
-              stock: variant.stock,
-              status: variant.status,
-            })),
-          },
-
-          images: {
-            create: data.images.map((image) => ({
-              imageUrl: image.imageUrl,
-              altText: image.altText,
-              displayOrder: image.displayOrder,
-            })),
-          },
         },
+      });
+
+      const imageIdByKey = new Map<string, string>();
+
+      for (const image of data.images) {
+        const createdImage = await tx.productImage.create({
+          data: {
+            productId: createdProduct.id,
+            imageUrl: image.imageUrl,
+            cloudinaryPublicId: image.cloudinaryPublicId,
+            altText: image.altText,
+            displayOrder: image.displayOrder,
+          },
+          select: { id: true },
+        });
+
+        if (image.clientKey) {
+          imageIdByKey.set(image.clientKey, createdImage.id);
+        }
+      }
+
+      for (const variant of data.variants) {
+        let imageId: string | null = null;
+
+        if (variant.imageKey) {
+          const mappedImageId = imageIdByKey.get(variant.imageKey);
+
+          if (!mappedImageId) {
+            throw new Error("INVALID_IMAGE_KEY");
+          }
+
+          imageId = mappedImageId;
+        }
+
+        await tx.productVariant.create({
+          data: {
+            productId: createdProduct.id,
+            color: variant.color,
+            sku: variant.sku,
+            price: variant.price,
+            stock: variant.stock,
+            status: variant.status,
+            imageId,
+          },
+        });
+      }
+
+      return tx.product.findUniqueOrThrow({
+        where: { id: createdProduct.id },
         include: {
           category: true,
           variants: true,
-          images: true,
+          images: {
+            orderBy: { displayOrder: "asc" },
+          },
         },
       });
     });
@@ -167,12 +217,19 @@ export async function POST(request: Request) {
       { status: 201 }
     );
   } catch (error) {
+    if (error instanceof Error && error.message === "INVALID_IMAGE_KEY") {
+      return NextResponse.json(
+        { error: "A variant references an image that was not submitted." },
+        { status: 400 }
+      );
+    }
+
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === "P2002"
     ) {
       return NextResponse.json(
-        { error: "The product slug or a variant SKU already exists." },
+        { error: "The product slug, variant SKU, or image reference already exists." },
         { status: 409 }
       );
     }
@@ -185,6 +242,7 @@ export async function POST(request: Request) {
     );
   }
 }
+
 
 export async function GET(request: Request) {
   const admin = await requireAdmin();
