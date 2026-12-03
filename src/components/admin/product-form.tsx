@@ -252,17 +252,6 @@ export default function ProductForm({ productId }: ProductFormProps) {
     );
   }
 
-function addImage() {
-  setImages((current) => [
-    ...current,
-    {
-      clientKey: crypto.randomUUID(),
-      imageUrl: "",
-      altText: "",
-    },
-  ]);
-}
-
 function removeImage(index: number) {
   const removedImage = images[index];
 
@@ -868,18 +857,9 @@ images: images
             </h2>
 
             <p className="mt-2 body-font text-sm text-muted-foreground">
-              Add image URLs for product previews and gallery images.
+               Upload product images and manage their gallery order.
             </p>
           </div>
-
-          <button
-            type="button"
-            onClick={addImage}
-            disabled={images.length >= 20}
-            className="shrink-0 rounded-full border border-border px-5 py-3 body-font text-xs font-medium uppercase tracking-[0.15em] transition-colors hover:border-primary hover:text-primary disabled:opacity-40"
-          >
-            + Add Image
-          </button>
 
 <label
   className="shrink-0 cursor-pointer rounded-full bg-primary px-5 py-3 body-font text-xs font-medium uppercase tracking-[0.15em] text-primary-foreground transition-opacity hover:opacity-90"
@@ -954,17 +934,7 @@ images: images
               </div>
 
               <div className="space-y-5">
-                <Field label="Image URL">
-                  <Input
-                    type="url"
-                    value={image.imageUrl}
-                    onChange={(event) =>
-                      updateImage(index, "imageUrl", event.target.value)
-                    }
-                    placeholder="https://example.com/product-image.jpg"
-                  />
-                </Field>
-
+                
                 <Field label="Alt Text">
                   <Input
                     value={image.altText}
@@ -981,7 +951,7 @@ images: images
         </div>
 
         <p className="mt-4 body-font text-xs text-muted-foreground">
-          Maximum 20 images. Image uploading can be connected through Cloudinary separately.
+          Maximum 20 images. Images are securely uploaded through Cloudinary.
         </p>
       </section>
 
