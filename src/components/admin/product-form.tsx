@@ -88,6 +88,7 @@ export default function ProductForm({ productId }: ProductFormProps) {
   const [categories, setCategories] = useState<Category[]>([]);
   const [loading, setLoading] = useState(true);
   const [submitting, setSubmitting] = useState(false);
+  const [deleting, setDeleting] = useState(false);
   const [error, setError] = useState("");
   const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
 
@@ -481,6 +482,42 @@ images: images
       setSubmitting(false);
     }
   }
+
+  async function handleDelete() {
+  if (!productId) return;
+
+  const confirmed = window.confirm(
+    "Are you sure you want to archive this product? It will no longer be available for sale, but its historical records will be preserved."
+  );
+
+  if (!confirmed) return;
+
+  setError("");
+  setDeleting(true);
+
+  try {
+    const response = await fetch(`/api/admin/products/${productId}`, {
+      method: "DELETE",
+    });
+
+    const result = await response.json();
+
+    if (!response.ok) {
+      throw new Error(result.error || "Unable to archive product.");
+    }
+
+    router.push("/admin/products");
+    router.refresh();
+  } catch (err) {
+    setError(
+      err instanceof Error
+        ? err.message
+        : "Something went wrong while archiving the product."
+    );
+  } finally {
+    setDeleting(false);
+  }
+}
 
   const inputClass =
     "mt-2";
@@ -984,28 +1021,44 @@ images: images
       </section>
 
       {/* Actions */}
-      <div className="flex flex-col-reverse gap-3 border-t border-border pt-8 sm:flex-row sm:justify-end">
-        <button
-          type="button"
-          onClick={() => router.push("/admin/products")}
-          disabled={submitting}
-          className="rounded-full border border-border px-7 py-4 body-font text-sm font-medium uppercase tracking-[0.2em] transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
-        >
-          Cancel
-        </button>
+      {/* Actions */}
+<div className="flex flex-col-reverse gap-3 border-t border-border pt-8 sm:flex-row sm:items-center sm:justify-between">
+  <div>
+    {isEditing && (
+      <button
+        type="button"
+        onClick={handleDelete}
+        disabled={submitting || deleting}
+        className="rounded-full border border-destructive/40 px-7 py-4 body-font text-sm font-medium uppercase tracking-[0.2em] text-destructive transition-colors hover:bg-destructive/10 disabled:opacity-50"
+      >
+        {deleting ? "Archiving..." : "Archive Product"}
+      </button>
+    )}
+  </div>
 
-        <button
-          type="submit"
-          disabled={submitting || categories.length === 0}
-          className="rounded-full bg-primary px-7 py-4 body-font text-sm font-medium uppercase tracking-[0.2em] text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          {submitting
-            ? "Saving..."
-            : isEditing
-              ? "Update Product"
-              : "Save Product"}
-        </button>
-      </div>
+  <div className="flex flex-col gap-3 sm:flex-row">
+    <button
+      type="button"
+      onClick={() => router.push("/admin/products")}
+      disabled={submitting || deleting}
+      className="rounded-full border border-border px-7 py-4 body-font text-sm font-medium uppercase tracking-[0.2em] transition-colors hover:border-primary hover:text-primary disabled:opacity-50"
+    >
+      Cancel
+    </button>
+
+    <button
+      type="submit"
+      disabled={submitting || deleting || categories.length === 0}
+      className="rounded-full bg-primary px-7 py-4 body-font text-sm font-medium uppercase tracking-[0.2em] text-primary-foreground transition-opacity hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-50"
+    >
+      {submitting
+        ? "Saving..."
+        : isEditing
+          ? "Update Product"
+          : "Save Product"}
+    </button>
+  </div>
+</div>
     </form>
   );
 }
