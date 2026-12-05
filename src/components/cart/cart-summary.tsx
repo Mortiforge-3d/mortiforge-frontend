@@ -58,7 +58,7 @@ export default function CartSummary() {
       </Link>
 
       <Link
-        href="/shop"
+        href="/products"
         className="
           mt-4
           block
