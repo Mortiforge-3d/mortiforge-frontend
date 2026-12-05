@@ -1,21 +1,71 @@
+
+import Link from "next/link";
 import { Container } from "../layout/container";
 
-export function Pagination() {
+type PaginationProps = {
+  pagination: {
+    page: number;
+    limit: number;
+    total: number;
+    totalPages: number;
+  };
+  category: string;
+  search: string;
+};
+
+export function Pagination({
+  pagination,
+  category,
+  search,
+}: PaginationProps) {
+  const { page, totalPages, total } = pagination;
+
+  if (totalPages <= 1) return null;
+
+  function getHref(targetPage: number) {
+    const params = new URLSearchParams();
+
+    params.set("page", String(targetPage));
+
+    if (category) params.set("category", category);
+    if (search) params.set("search", search);
+
+    return `/products?${params.toString()}`;
+  }
+
   return (
     <Container>
-      <div className="mt-20 mb-20 flex items-center justify-center gap-4 body-font">
-        <button className="text-muted-foreground hover:text-primary">
-          ← Previous
-        </button>
+      <div className="mb-20 mt-20 flex items-center justify-center gap-6 body-font">
+        {page > 1 ? (
+          <Link
+            href={getHref(page - 1)}
+            className="text-muted-foreground transition-colors hover:text-primary"
+          >
+            ← Previous
+          </Link>
+        ) : (
+          <span className="text-muted-foreground/40">← Previous</span>
+        )}
 
-        <button className="text-primary">1</button>
-        <button className="text-muted-foreground">2</button>
-        <button className="text-muted-foreground">3</button>
+        <span className="text-sm text-muted-foreground">
+          Page {page} of {totalPages}
+        </span>
 
-        <button className="text-muted-foreground hover:text-primary">
-          Next →
-        </button>
+        {page < totalPages ? (
+          <Link
+            href={getHref(page + 1)}
+            className="text-muted-foreground transition-colors hover:text-primary"
+          >
+            Next →
+          </Link>
+        ) : (
+          <span className="text-muted-foreground/40">Next →</span>
+        )}
       </div>
+
+      <p className="mb-12 text-center text-xs text-muted-foreground">
+        {total} products found
+      </p>
     </Container>
   );
 }

@@ -141,3 +141,23 @@ export async function getProductBySlug(
     })),
   };
 }
+
+export async function getPublicCategories() {
+  return prisma.category.findMany({
+    where: {
+      products: {
+        some: {
+          status: "PUBLISHED",
+        },
+      },
+    },
+    select: {
+      id: true,
+      name: true,
+      slug: true,
+    },
+    orderBy: {
+      name: "asc",
+    },
+  });
+}

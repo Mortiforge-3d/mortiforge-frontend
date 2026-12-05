@@ -1,11 +1,13 @@
 
 import { Container } from "../../components/layout/container";
-import { getProducts } from "../../lib/products";
 import { ProductCard } from "./product-card";
+import type { ApiProduct } from "../../types/product";
 
-export async function ProductsGrid() {
-  const { products } = await getProducts({ page: 1, limit: 12 });
+type ProductsGridProps = {
+  products: ApiProduct[];
+};
 
+export function ProductsGrid({ products }: ProductsGridProps) {
   return (
     <Container>
       {products.length > 0 ? (
